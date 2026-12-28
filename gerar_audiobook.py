@@ -404,6 +404,7 @@ def generate_episode_text(config: Config, paths: Paths, context: str, plan: dict
     text_path = paths.text_dir / f"Ep{ep_num:02d}.json"
     draft_path = paths.text_dir / f"Ep{ep_num:02d}.draft.json"
     if text_path.exists() and not (config.force or config.force_episodes or config.normalize_existing):
+        print(f"Ep{ep_num:02d}: texto existente", flush=True)
         return json.loads(text_path.read_text(encoding="utf-8"))
 
     target_words = config.target_minutes * DEFAULT_WORDS_PER_MINUTE
@@ -453,10 +454,11 @@ def generate_episode_text(config: Config, paths: Paths, context: str, plan: dict
     # O piso é estrito para impedir episódios curtos. A margem superior aceita
     # episódios de até ~36 minutos, preferíveis a sucessivas reescritas integrais.
     maximum_words = int(target_words * 1.20)
-    for _ in range(3):
+    for attempt in range(1, 4):
         actual_words = len(re.findall(r"\b[\wÀ-ÿ'-]+\b", result["narration_text"]))
         if minimum_words <= actual_words <= maximum_words:
             break
+        print(f"Ep{ep_num:02d}: ajustando texto ({attempt}/3)", flush=True)
         normalization_prompt = textwrap.dedent(
             """
             Você é editor de audiobook documental em português do Brasil.
@@ -585,6 +587,7 @@ def synthesize_episode(config: Config, paths: Paths, episode: dict[str, Any], to
         f"{safe_filename_component(paths.theme_dir.name)} - Ep{ep_num:02d} - {filename_title}.mp3"
     )
     if final_mp3.exists() and not (config.force or config.force_episodes or config.normalize_existing):
+        print(f"Ep{ep_num:02d}: MP3 existente", flush=True)
         return final_mp3
 
     chunks = split_text_for_tts(episode["narration_text"])
@@ -592,7 +595,8 @@ def synthesize_episode(config: Config, paths: Paths, episode: dict[str, Any], to
         raise ValueError(f"Ep{ep_num:02d}: texto de narração vazio")
     chunk_wavs: list[Path] = []
     for index, chunk in enumerate(chunks, start=1):
-        print(f"Ep{ep_num:02d}: sintetizando bloco {index}/{len(chunks)}", flush=True)
+        action = "preparando" if config.dry_run else "sintetizando"
+        print(f"Ep{ep_num:02d}: {action} bloco {index}/{len(chunks)}", flush=True)
         input_path = paths.wav_dir / f"Ep{ep_num:02d}-{index:03d}.txt"
         wav_path = paths.wav_dir / f"Ep{ep_num:02d}-{index:03d}.wav"
         input_path.write_text(chunk, encoding="utf-8")
@@ -646,6 +650,7 @@ def synthesize_episode(config: Config, paths: Paths, episode: dict[str, Any], to
         f"comment=Gerado a partir de Audiobooks/{paths.theme_dir.name}/05 - Audiobook.md",
         str(temp_mp3),
     ]
+    print(f"Ep{ep_num:02d}: convertendo para MP3", flush=True)
     result = run(command, timeout=1800)
     if result.returncode != 0:
         temp_mp3.unlink(missing_ok=True)

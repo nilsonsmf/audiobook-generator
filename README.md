@@ -30,3 +30,11 @@ Os testes usam mocks e não validam uma geração real ponta a ponta. Modelos e 
 ## Desenvolvimento e sincronização
 
 Quando instalado em `VAULT/tools/audiobook-generator`, este diretório é o próprio repositório Git e o vault é detectado automaticamente. Um atalho externo pode apontar para este diretório; editar por qualquer um dos caminhos altera os mesmos arquivos. A sincronização com o GitHub é manual. Para receber alterações remotas, revise o estado local e execute `git pull --ff-only`. Para enviar alterações locais, use `git add`, `git commit` e `git push` após revisá-las.
+
+## Interface gráfica opcional
+
+No Linux, com PyQt6 (Qt 6.7 ou superior) e PyYAML instalados, execute `python3 interface.py`. A janela inicia a CLI em outro processo e acompanha somente a geração iniciada nela. A barra mostra os blocos concluídos do episódio durante a síntese. As etapas sem contagem usam uma indicação de atividade.
+
+Em **Preferências**, configure o vault, a voz, o tempo por episódio, o detalhe, o modo, o Codex e o Kokoro. A janela salva as opções locais em `~/.config/audiobook-generator/config.yaml` e o resultado das execuções em `~/.local/state/audiobook-generator/historico.jsonl`, respeitando os diretórios XDG. A tabela também mostra os MP3 encontrados no vault pela data de modificação. Clique duas vezes para abrir um arquivo ou a pasta de uma execução.
+
+A CLI continua independente de Qt, YAML e da configuração da janela. Agentes e scripts podem chamar `python3 -u gerar_audiobook.py "Tema" --vault /caminho/do/vault`, ler a saída durante a execução e verificar o código de saída. Use `--check` para conferir a instalação sem gerar conteúdo.
