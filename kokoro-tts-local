@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+set -eu
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+MODEL_DIR=${KOKORO_MODEL_DIR:-"$HOME/.local/share/kokoro-tts/models"}
+PYTHON=${KOKORO_PYTHON:-"$HOME/.local/share/uv/tools/kokoro-tts/bin/python"}
+exec "$PYTHON" "$SCRIPT_DIR/kokoro_tts_local.py" "$@" \
+  --model "$MODEL_DIR/kokoro-v1.0.onnx" --voices "$MODEL_DIR/voices-v1.0.bin"
