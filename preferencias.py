@@ -15,7 +15,8 @@ HISTORY = Path(os.getenv("XDG_STATE_HOME") or Path.home()/".local/state") / "aud
 MODES = ["Gerar audiobook", "Preparar textos sem áudio"]
 FIELDS = {
     "vault": ("Pasta do vault", str(engine.DEFAULT_VAULT_DIR)),
-    "voz": ("Voz", os.getenv("KOKORO_VOICE", "pf_dora")),
+    "tts": ("Sintetizador", "chatterbox"),
+    "voz": ("Voz do Kokoro", os.getenv("KOKORO_VOICE", "pf_dora")),
     "minutos": ("Minutos por episódio", 30, 5, 600),
     "detalhe": ("Nível de detalhe", 5, 0, 9),
     "modo": ("Modo inicial", MODES[0]),
@@ -44,7 +45,7 @@ def load_config():
                 low, high = (0, 9999) if key == "episodio" else FIELDS[key][2:]
                 if not low <= value <= high:
                     raise ValueError(f"Valor fora do intervalo em {key}")
-            elif (not value.strip() and key != "tema") or (key == "modo" and value not in MODES):
+            elif (not value.strip() and key != "tema") or (key == "modo" and value not in MODES) or (key == "tts" and value not in engine.TTS_ENGINES):
                 raise ValueError(f"Valor inválido em {key}")
             values[key] = value
     return values
@@ -67,9 +68,9 @@ class Preferences(QDialog):
                 field = QSpinBox()
                 field.setRange(*limits)
                 field.setValue(values[key])
-            elif key == "modo":
+            elif key in ("modo", "tts"):
                 field = QComboBox()
-                field.addItems(MODES)
+                field.addItems(MODES if key == "modo" else engine.TTS_ENGINES)
                 field.setCurrentText(values[key])
             else:
                 field = QLineEdit(values[key])

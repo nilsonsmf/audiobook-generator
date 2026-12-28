@@ -5,13 +5,13 @@ Fluxo:
 1. Lê o projeto/fontes/pesquisa do tema em Audiobooks/<Tema>/.
 2. Usa Codex CLI para propor capítulos de ~30 min, com profundidade configurável.
 3. Usa Codex CLI para criar roteiro documental e texto final de cada episódio.
-4. Usa Kokoro local para sintetizar WAV por blocos.
+4. Usa Chatterbox PT-BR ou Kokoro local para sintetizar WAV por blocos.
 5. Usa ffmpeg para concatenar/normalizar e gerar <tema>-EpNN.mp3.
 
 Exemplo:
     python3 tools/audiobook-generator/gerar_audiobook.py "história romana" --detalhe 6
 
-Por padrão, o Kokoro é chamado por um template configurável em KOKORO_COMMAND.
+Use --tts kokoro para o sintetizador alternativo, configurável em KOKORO_COMMAND.
 Use --dry-run para validar Codex/arquivos sem gerar áudio.
 """
 
@@ -28,6 +28,7 @@ import sys
 import tempfile
 import textwrap
 import unicodedata
+import wave
 from datetime import date
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +49,9 @@ DEFAULT_KOKORO_BIN = Path(__file__).resolve().with_name("kokoro-tts-local")
 DEFAULT_KOKORO_COMMAND = (
     f"{shlex.quote(str(DEFAULT_KOKORO_BIN))} $input $output --lang pt-br --voice $voice"
 )
+
+TTS_ENGINES = ("chatterbox", "kokoro")
+DEFAULT_CHATTERBOX_DIR = Path.home() / ".local/share/audiobook-generator/chatterbox-ab"
 
 THEME_FILES = (
     "00 - Projeto.md",
@@ -70,6 +74,7 @@ class Config:
     codex_bin: str
     codex_model: str
     codex_timeout: int
+    tts: str
     kokoro_command: str
     dry_run: bool
     check_only: bool
@@ -571,6 +576,58 @@ def run_kokoro(config: Config, input_path: Path, output_path: Path) -> None:
         raise RuntimeError(f"Kokoro não criou áudio válido: {output_path}")
 
 
+def chatterbox_runtime() -> Path:
+    return Path(os.environ.get("CHATTERBOX_DIR", DEFAULT_CHATTERBOX_DIR)).expanduser().resolve()
+
+
+def tts_dependency_error(config: Config) -> str | None:
+    if config.tts == "kokoro":
+        command = shlex.split(config.kokoro_command)
+        if command and shutil.which(command[0]):
+            return None
+        return "Executável do Kokoro não encontrado."
+    root = chatterbox_runtime()
+    files = ("venv/bin/python", "weights/t3_pt_br.safetensors", "weights/s3gen_v3.safetensors",
+             "weights/ve.pt", "weights/conds.pt", "weights/grapheme_mtl_merged_expanded_v1.json")
+    missing = [name for name in files if not (root / name).is_file()]
+    if missing:
+        return f"Chatterbox em {root}: faltam {', '.join(missing)}. Ajuste CHATTERBOX_DIR ou use --tts kokoro."
+    return None
+
+
+def run_chatterbox(manifest: Path) -> None:
+    runtime = chatterbox_runtime()
+    env = dict(os.environ, HF_HUB_OFFLINE="1", TQDM_DISABLE="1", OPENBLAS_NUM_THREADS="1")
+    overlay = runtime / "extra"
+    if overlay.is_dir():
+        env["PYTHONPATH"] = str(overlay)
+    device = env.get("CHATTERBOX_DEVICE", "cuda")
+    gfx_version = runtime / "rocm-gfx-version"
+    if device == "cuda" and gfx_version.is_file():
+        env.setdefault("HSA_OVERRIDE_GFX_VERSION", gfx_version.read_text(encoding="utf-8").strip())
+    worker = Path(__file__).with_name("chatterbox_tts_local.py")
+    result = subprocess.run(
+        [str(runtime / "venv/bin/python"), "-u", str(worker), str(manifest),
+         str(runtime / "weights"), device], env=env,
+    )
+    if result.returncode:
+        raise RuntimeError(f"Falha na síntese com Chatterbox PT-BR (código {result.returncode}).")
+
+
+def chatterbox_filter(config: Config, blocks: list[Path]) -> str:
+    seconds = 0.0
+    for path in blocks:
+        with wave.open(str(path), "rb") as audio:
+            seconds += audio.getnframes() / audio.getframerate()
+    target = config.target_minutes * 60
+    ratio = seconds / (target - 0.75)
+    if not 0.75 < ratio < 1.25:
+        print(f"Duração bruta {seconds:.0f}s. A meta de {target}s requer revisão do roteiro.", flush=True)
+        return "loudnorm=I=-16:TP=-1.5:LRA=11"
+    return (f"atempo={ratio:.9f},loudnorm=I=-16:TP=-1.5:LRA=11,"
+            f"aresample=44100,apad=whole_dur={target}")
+
+
 def cleanup_episode_wavs(paths: Paths, ep_num: int, chunk_wavs: list[Path], concat_path: Path) -> None:
     """Remove WAV intermediário somente depois de o MP3 final existir."""
     for wav_path in chunk_wavs:
@@ -590,23 +647,39 @@ def synthesize_episode(config: Config, paths: Paths, episode: dict[str, Any], to
         print(f"Ep{ep_num:02d}: MP3 existente", flush=True)
         return final_mp3
 
-    chunks = split_text_for_tts(episode["narration_text"])
+    if config.tts == "chatterbox":
+        chunks = [chunk for paragraph in re.split(r"\n\s*\n", episode["narration_text"])
+                  for chunk in split_text_for_tts(paragraph, max_chars=380)]
+    else:
+        chunks = split_text_for_tts(episode["narration_text"])
     if not chunks:
         raise ValueError(f"Ep{ep_num:02d}: texto de narração vazio")
     chunk_wavs: list[Path] = []
+    blocks = []
     for index, chunk in enumerate(chunks, start=1):
         action = "preparando" if config.dry_run else "sintetizando"
-        print(f"Ep{ep_num:02d}: {action} bloco {index}/{len(chunks)}", flush=True)
+        if config.dry_run or config.tts == "kokoro":
+            print(f"Ep{ep_num:02d}: {action} bloco {index}/{len(chunks)}", flush=True)
         input_path = paths.wav_dir / f"Ep{ep_num:02d}-{index:03d}.txt"
         wav_path = paths.wav_dir / f"Ep{ep_num:02d}-{index:03d}.wav"
         input_path.write_text(chunk, encoding="utf-8")
-        if not config.dry_run:
+        blocks.append(dict(episode=ep_num, text=str(input_path), wav=str(wav_path)))
+        if not config.dry_run and config.tts == "kokoro":
             run_kokoro(config, input_path, wav_path)
         chunk_wavs.append(wav_path)
 
     if config.dry_run:
         return final_mp3
 
+    audio_filter = "loudnorm=I=-16:TP=-1.5:LRA=11"
+    narrator = f"Kokoro {config.voice}"
+    if config.tts == "chatterbox":
+        manifest = paths.wav_dir / f"Ep{ep_num:02d}-chatterbox.json"
+        atomic_write(manifest, json.dumps(blocks, ensure_ascii=False))
+        run_chatterbox(manifest)
+        audio_filter = chatterbox_filter(config, chunk_wavs)
+        narrator = "Chatterbox PT-BR"
+        manifest.unlink()
     concat_path = paths.wav_dir / f"Ep{ep_num:02d}-concat.txt"
     concat_path.write_text("".join("file '" + str(path.resolve()).replace("'", "'\\''") + "'\n" for path in chunk_wavs), encoding="utf-8")
     temp_mp3 = final_mp3.with_name(f".{final_mp3.stem}.tmp.mp3")
@@ -621,7 +694,7 @@ def synthesize_episode(config: Config, paths: Paths, episode: dict[str, Any], to
         "-i",
         str(concat_path),
         "-af",
-        "loudnorm=I=-16:TP=-1.5:LRA=11",
+        audio_filter,
         "-codec:a",
         "libmp3lame",
         "-b:a",
@@ -645,7 +718,7 @@ def synthesize_episode(config: Config, paths: Paths, episode: dict[str, Any], to
         "-metadata",
         "language=pt-BR",
         "-metadata",
-        f"narrator=Kokoro {config.voice}",
+        f"narrator={narrator}",
         "-metadata",
         f"comment=Gerado a partir de Audiobooks/{paths.theme_dir.name}/05 - Audiobook.md",
         str(temp_mp3),
@@ -673,18 +746,19 @@ def update_pending(paths: Paths, generated_files: list[Path], dry_run: bool) -> 
 
 
 def parse_args(argv: list[str]) -> Config:
-    parser = argparse.ArgumentParser(description="Gera capítulos e áudio de audiobooks do Obsidian com Codex + Kokoro + ffmpeg.")
+    parser = argparse.ArgumentParser(description="Gera capítulos e áudio de audiobooks do Obsidian com Codex + Chatterbox/Kokoro + ffmpeg.")
     parser.add_argument("topic", help="Tema, ex.: 'história romana'")
     parser.add_argument("--detalhe", type=int, default=5, choices=range(10), metavar="0-9", help="0=direto ao ponto; 9=muitos detalhes secundários")
     parser.add_argument("--minutos", type=int, default=DEFAULT_TARGET_MINUTES, help="Duração alvo por episódio")
+    parser.add_argument("--tts", choices=TTS_ENGINES, default=os.getenv("AUDIOBOOK_TTS"), help="Sintetizador (padrão: Chatterbox PT-BR)")
     parser.add_argument("--voz", default=os.environ.get("KOKORO_VOICE", "pf_dora"), help="Voz do Kokoro")
     parser.add_argument("--vault", type=Path, default=Path(os.environ.get("VAULT_DIR", DEFAULT_VAULT_DIR)), help="Raiz do vault")
     parser.add_argument("--codex-bin", default=os.environ.get("CODEX_BIN", DEFAULT_CODEX_BIN), help="Caminho do Codex CLI")
     parser.add_argument("--codex-model", default=os.environ.get("CODEX_MODEL", DEFAULT_CODEX_MODEL), help="Modelo do Codex")
     parser.add_argument("--codex-timeout", type=int, default=int(os.environ.get("CODEX_TIMEOUT_SECONDS", "1800")))
-    parser.add_argument("--kokoro-command", default=os.environ.get("KOKORO_COMMAND", DEFAULT_KOKORO_COMMAND), help="Template de comando com $input, $output e $voice")
-    parser.add_argument("--dry-run", action="store_true", help="Gera plano/textos e simula áudio sem chamar Kokoro/ffmpeg")
-    parser.add_argument("--check", action="store_true", help="Valida caminhos e dependências sem chamar Codex, Kokoro ou ffmpeg")
+    parser.add_argument("--kokoro-command", default=os.environ.get("KOKORO_COMMAND"), help="Template de comando com $input, $output e $voice")
+    parser.add_argument("--dry-run", action="store_true", help="Gera plano/textos e simula áudio sem chamar o sintetizador ou ffmpeg")
+    parser.add_argument("--check", action="store_true", help="Valida caminhos e dependências sem chamar Codex, o sintetizador ou ffmpeg")
     parser.add_argument("--episodio", type=int, help="Gerar somente um episódio específico")
     parser.add_argument("--force", action="store_true", help="Regenerar plano/textos/áudio existentes")
     parser.add_argument(
@@ -707,7 +781,8 @@ def parse_args(argv: list[str]) -> Config:
         codex_bin=args.codex_bin,
         codex_model=args.codex_model,
         codex_timeout=max(60, args.codex_timeout),
-        kokoro_command=args.kokoro_command,
+        tts=args.tts or ("kokoro" if args.kokoro_command else "chatterbox"),
+        kokoro_command=args.kokoro_command or DEFAULT_KOKORO_COMMAND,
         dry_run=args.dry_run,
         check_only=args.check,
         only_episode=args.episodio,
@@ -722,16 +797,14 @@ def check_setup(config: Config, paths: Paths) -> int:
     print(f"Tema: {paths.theme_dir} {'OK' if paths.theme_dir.is_dir() else 'NÃO ENCONTRADO'}")
     codex_ok = Path(config.codex_bin).is_file() or shutil.which(config.codex_bin)
     ffmpeg_ok = shutil.which("ffmpeg") is not None
-    kokoro_binary = config.kokoro_command.split()[0]
-    kokoro_ok = shutil.which(kokoro_binary) is not None or Path(kokoro_binary).is_file()
+    tts_error = tts_dependency_error(config)
     print(f"Codex: {config.codex_bin} {'OK' if codex_ok else 'NÃO ENCONTRADO'}")
     print(f"ffmpeg: {'OK' if ffmpeg_ok else 'NÃO ENCONTRADO'}")
-    print(f"Kokoro command: {config.kokoro_command}")
-    print(f"Kokoro binary: {kokoro_binary} {'OK' if kokoro_ok else 'NÃO ENCONTRADO'}")
-    print(f"Voz: {config.voice}")
+    print(f"TTS: {config.tts} · {tts_error or 'arquivos encontrados'}")
+    print(f"Voz: {'Chatterbox PT-BR' if config.tts == 'chatterbox' else config.voice}")
     print(f"Duração alvo: {config.target_minutes} min/episódio")
     print(f"Detalhe: {config.detail}/9")
-    return 0 if (config.vault_dir.is_dir() and paths.theme_dir.is_dir() and codex_ok and ffmpeg_ok and kokoro_ok) else 2
+    return 0 if (config.vault_dir.is_dir() and paths.theme_dir.is_dir() and codex_ok and ffmpeg_ok and tts_error is None) else 2
 
 
 def main(argv: list[str]) -> int:
@@ -746,9 +819,8 @@ def main(argv: list[str]) -> int:
     require_tool(config.codex_bin, "Codex CLI")
     if not config.dry_run:
         require_tool("ffmpeg", "ffmpeg")
-        first_word = config.kokoro_command.split()[0]
-        if "$" not in first_word:
-            require_tool(first_word, "Kokoro")
+        if error := tts_dependency_error(config):
+            raise SystemExit(error)
 
     context = read_theme_context(paths)
     print(f"Tema: {theme_dir.name}; preparando plano", flush=True)
@@ -787,7 +859,7 @@ def main(argv: list[str]) -> int:
     for output in outputs:
         print(f"Saída: {output}")
     if config.dry_run:
-        print("Dry-run: Kokoro/ffmpeg não foram executados.")
+        print("Dry-run: sintetizador e ffmpeg não foram executados.")
     return 0
 
 

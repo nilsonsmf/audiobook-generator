@@ -29,7 +29,7 @@ class Robustez(unittest.TestCase):
         self.assertEqual(' '.join(chunks).split(), text.split())
 
     def test_shell_escapa_voz_e_caminhos(self):
-        config = engine.parse_args(['tema', '--voz', "x'; touch /tmp/injecao; '"])
+        config = engine.parse_args(['tema', '--tts', 'kokoro', '--voz', "x'; touch /tmp/injecao; '"])
         with tempfile.TemporaryDirectory(prefix="audio' ") as root:
             input_path, output_path = Path(root) / 'entrada', Path(root) / 'saida'
             input_path.write_text('texto')
@@ -63,7 +63,7 @@ class Robustez(unittest.TestCase):
             paths = engine.build_paths(Path(root))
             paths.wav_dir.mkdir(parents=True)
             paths.audio_dir.mkdir()
-            config = engine.parse_args(['tema', '--force'])
+            config = engine.parse_args(['tema', '--tts', 'kokoro', '--force'])
             episode = {'episode': 1, 'title': 'Titulo', 'narration_text': 'Texto'}
             final = paths.audio_dir / f'{Path(root).name} - Ep01 - Titulo.mp3'
             final.write_bytes(b'original')

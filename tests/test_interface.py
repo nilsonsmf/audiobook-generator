@@ -66,6 +66,7 @@ class InterfaceTest(unittest.TestCase):
         self.assertFalse(list(self.project.glob("Audio/*.mp3")))
 
     def test_cancellation(self):
+        self.w.config["tts"] = "kokoro"
         with patch.dict(os.environ, KOKORO_COMMAND="sleep 20"):
             self.w.start.click()
             self.assertTrue(self.w.proc.waitForStarted())

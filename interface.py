@@ -69,7 +69,7 @@ class Studio(QWidget):
         for label, field, row, col, span in [
             ("Tema", self.topic, 0, 0, 2), ("Modo", self.mode, 0, 2, 2),
             ("Episódio", self.episode, 2, 0, 1), ("Duração alvo", self.minutes, 2, 1, 1),
-            ("Detalhe", self.detail, 2, 2, 1), ("Voz", self.voice, 2, 3, 1),
+            ("Detalhe", self.detail, 2, 2, 1), ("Voz do Kokoro", self.voice, 2, 3, 1),
         ]:
             grid.addWidget(QLabel(label), row, col, 1, span)
             grid.addWidget(field, row + 1, col, 1, span)
@@ -167,6 +167,8 @@ class Studio(QWidget):
         self.detail.setValue(cfg["detalhe"])
         self.mode.setCurrentText(cfg["modo"])
         self.voice.setText(cfg["voz"])
+        self.voice.setEnabled(cfg["tts"] == "kokoro")
+        self.settings.setToolTip("Sintetizador: " + cfg["tts"])
         self.episode.setValue(cfg["episodio"])
         self.folder.setEnabled(False)
         self.refresh()
@@ -229,7 +231,7 @@ class Studio(QWidget):
                 raise ValueError("Informe um tema válido.")
             self.project = engine.find_theme_dir(self.vault, topic, create=False)
             self.dry = self.mode.currentIndex() == 1
-            if not self.voice.text().strip():
+            if self.config["tts"] == "kokoro" and not self.voice.text().strip():
                 raise ValueError("Informe a voz.")
             self.config = self.current()
             prefs.save_config(self.config)
@@ -238,7 +240,7 @@ class Studio(QWidget):
             return
         args = ["-u", engine.__file__, topic, "--vault", str(self.vault),
                 "--detalhe", str(self.detail.value()), "--minutos", str(self.minutes.value()),
-                "--voz", self.voice.text().strip()]
+                "--tts", self.config["tts"], "--voz", self.voice.text().strip()]
         if self.episode.value():
             args.extend(["--episodio", str(self.episode.value())])
         if self.dry:

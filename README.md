@@ -1,14 +1,16 @@
 # Audiobook Generator
 
-Engine local para criar audiobooks documentais em português a partir de um vault Obsidian. Usa Codex CLI para plano e roteiro, Kokoro ONNX para narração e ffmpeg para o MP3.
+Engine local para criar audiobooks documentais em português a partir de um vault Obsidian. Usa Codex CLI para plano e roteiro, Chatterbox PT-BR ou Kokoro ONNX para narração e ffmpeg para o MP3.
 
 ## Requisitos
 
 - Python 3, Codex CLI autenticado e `ffmpeg` no PATH.
-- Kokoro ONNX (`kokoro-onnx`, `numpy`, `soundfile`) em ambiente Python, mais os arquivos `kokoro-v1.0.onnx` e `voices-v1.0.bin`. Consulte [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) para instalação e modelos.
+- Para `--tts kokoro`, Kokoro ONNX (`kokoro-onnx`, `numpy`, `soundfile`) em ambiente Python, mais os arquivos `kokoro-v1.0.onnx` e `voices-v1.0.bin`. Consulte [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) para instalação e modelos.
 - Um vault com a pasta `Audiobooks/` e material de pesquisa próprio. Revise o roteiro e as fontes antes de usar o resultado.
 
-Por padrão, o wrapper procura o Python em `~/.local/share/uv/tools/kokoro-tts/bin/python` e os modelos em `~/.local/share/kokoro-tts/models`. Configure `KOKORO_PYTHON` e `KOKORO_MODEL_DIR` se necessário, ou `KOKORO_COMMAND` para outro backend.
+O sintetizador padrão é Chatterbox PT-BR. A CLI inicia um processo por episódio, carrega o modelo uma vez e acompanha a síntese por blocos. A instalação local pode ser indicada com `CHATTERBOX_DIR`. O diretório deve conter `venv/bin/python`, um ambiente com Chatterbox, PyTorch/Torchaudio e SoundFile, e uma pasta `weights/` com `t3_pt_br.safetensors`, `s3gen_v3.safetensors`, `grapheme_mtl_merged_expanded_v1.json`, `ve.pt` e `conds.pt`. Os três primeiros pertencem ao [modelo PT-BR](https://huggingface.co/ResembleAI/Chatterbox-Multilingual-pt-br). Os dois últimos são do [Chatterbox](https://huggingface.co/ResembleAI/chatterbox). Como na versão usada no teste local, o runtime pode ter dependências adicionais em `extra/`. Configure `CHATTERBOX_DEVICE=cpu` se for rodar sem GPU.
+
+Para o Kokoro, o wrapper procura o Python em `~/.local/share/uv/tools/kokoro-tts/bin/python` e os modelos em `~/.local/share/kokoro-tts/models`. Configure `KOKORO_PYTHON` e `KOKORO_MODEL_DIR` se necessário. `--tts kokoro` seleciona essa opção. Templates já configurados por `--kokoro-command` ou `KOKORO_COMMAND` continuam sendo reconhecidos quando o sintetizador não é selecionado explicitamente.
 
 ```bash
 python3 gerar_audiobook.py "História Romana" --vault /caminho/do/vault --check
@@ -35,6 +37,6 @@ Quando instalado em `VAULT/tools/audiobook-generator`, este diretório é o pró
 
 No Linux, com PyQt6 (Qt 6.7 ou superior) e PyYAML instalados, execute `python3 interface.py`. A janela inicia a CLI em outro processo e acompanha somente a geração iniciada nela. A barra mostra os blocos concluídos do episódio durante a síntese. As etapas sem contagem usam uma indicação de atividade.
 
-Em **Preferências**, configure o vault, a voz, o tempo por episódio, o detalhe, o modo, o Codex e o Kokoro. A janela salva as opções locais em `~/.config/audiobook-generator/config.yaml` e o resultado das execuções em `~/.local/state/audiobook-generator/historico.jsonl`, respeitando os diretórios XDG. A tabela também mostra os MP3 encontrados no vault pela data de modificação. Clique duas vezes para abrir um arquivo ou a pasta de uma execução.
+Em **Preferências**, configure o vault, o tempo por episódio, o detalhe, o modo, o Codex e o sintetizador. A voz editável é usada pelo Kokoro. A janela salva as opções locais em `~/.config/audiobook-generator/config.yaml` e o resultado das execuções em `~/.local/state/audiobook-generator/historico.jsonl`, respeitando os diretórios XDG. A tabela também mostra os MP3 encontrados no vault pela data de modificação. Clique duas vezes para abrir um arquivo ou a pasta de uma execução.
 
 A CLI continua independente de Qt, YAML e da configuração da janela. Agentes e scripts podem chamar `python3 -u gerar_audiobook.py "Tema" --vault /caminho/do/vault`, ler a saída durante a execução e verificar o código de saída. Use `--check` para conferir a instalação sem gerar conteúdo.
