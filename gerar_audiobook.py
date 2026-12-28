@@ -35,7 +35,8 @@ from string import Template
 from typing import Any
 
 
-DEFAULT_VAULT_DIR = Path.cwd()
+SCRIPT_VAULT = Path(__file__).resolve().parents[2]
+DEFAULT_VAULT_DIR = SCRIPT_VAULT if (SCRIPT_VAULT / "Audiobooks").is_dir() else Path.cwd()
 DEFAULT_CODEX_BIN = shutil.which("codex") or "codex"
 DEFAULT_CODEX_MODEL = "gpt-5.5"
 # A voz pf_dora, medida em episódios documentais em português, narra perto de

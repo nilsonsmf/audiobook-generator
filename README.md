@@ -26,3 +26,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 Os testes usam mocks e não validam uma geração real ponta a ponta. Modelos e arquivos de áudio não são incluídos no repositório.
+
+## Desenvolvimento e sincronização
+
+Quando instalado em `VAULT/tools/audiobook-generator`, este diretório é o próprio repositório Git e o vault é detectado automaticamente. Um atalho externo pode apontar para este diretório; editar por qualquer um dos caminhos altera os mesmos arquivos. Para publicar alterações, revise-as e execute `git add`, `git commit` e `git push` dentro do repositório. Para receber alterações remotas, use `git pull` após verificar as alterações locais. A sincronização com o GitHub não é automática.
